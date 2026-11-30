@@ -1,5 +1,5 @@
 -- =====================================================================
---  DeynDhowr · Supabase schema
+--  Diwaan · Supabase schema
 --  Ku shub dhammaan: Supabase → SQL Editor → New query → Paste → Run
 --  Waa ammaan in mar kale la shubo (idempotent).
 -- =====================================================================
@@ -18,7 +18,7 @@ create table if not exists public.app_settings (
 );
 
 insert into public.app_settings(key, value) values
-  ('payment',    '{"zaad":"","edahab":"","name":"DeynDhowr"}'),
+  ('payment',    '{"zaad":"","edahab":"","name":"Diwaan"}'),
   ('plans',      '[{"months":1,"price":3},{"months":3,"price":9},{"months":6,"price":17},{"months":12,"price":30}]'),
   ('trial_days', '14')
 on conflict (key) do nothing;
@@ -867,33 +867,64 @@ $$;
 
 create or replace function public.records_notify() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare own uuid; who text; p jsonb; cur text; nm text;
+declare own uuid; who text; p jsonb; cur text; nm text; o jsonb; tail text; lbl text;
 begin
-  if new.deleted or new.by_user is null then return null; end if;
+  if new.by_user is null then return null; end if;
   select owner into own from shops where id = new.shop_id;
   if own is null or new.by_user = own then return null; end if;            -- the owner's own entries: no alert
   select coalesce(nullif(m.name, ''), split_part(m.email, '@', 1)) into who from members m where m.shop_id = new.shop_id and m.user_id = new.by_user;
-  who := coalesce(who, '');
+  who := coalesce(who, ''); tail := case when who <> '' then ' · ' || who else '' end;
+  -- something was deleted by staff
+  if new.deleted then
+    if tg_op <> 'UPDATE' or old.deleted then return null; end if;
+    o := old.data;
+    if new.kind = 'sale' then
+      if exists (select 1 from notify_events e where e.shop_id = new.shop_id and e.kind = 'del' and e.ref = o->>'rn' and e.at > now() - interval '10 minutes') then return null; end if;
+      lbl := 'Rasiid la tirtiray: ' || coalesce(o->>'rn', '') || ' · ' || coalesce(o->>'n', '') || ' × ' || coalesce(o->>'q', '');
+    elsif new.kind = 'debt' then
+      cur := case when o->>'cur' = 'SLSH' then 'SLSH' else 'USD' end;
+      lbl := case when o->>'type' = 's' then 'Voucher supplier la tirtiray: ' else 'Deyn la tirtiray: ' end || coalesce(o->>'no', '') || ' ' || coalesce(o->>'name', '') ||
+             ' · ' || dd_money((o->>'amount')::numeric, cur) || ' (hadhay ' || dd_money(coalesce((o->>'amount')::numeric, 0) - coalesce((o->>'paid')::numeric, 0), cur) || ')';
+    elsif new.kind = 'stock' then lbl := 'Alaab la tirtiray: ' || coalesce(o->>'name', '') || ' (tiro ' || coalesce(o->>'qty', '0') || ')';
+    elsif new.kind = 'exp' then lbl := 'Kharash la tirtiray: ' || coalesce(o->>'n', '') || ' · ' || dd_money((o->>'a')::numeric, 'USD');
+    elsif new.kind = 'bill' then lbl := 'Lacag-bixin (Iga dir) la tirtiray: ' || coalesce(o->>'n', '');
+    else return null; end if;
+    insert into notify_events(shop_id, kind, ref, txt, usd, by_user)
+    values (new.shop_id, 'del', coalesce(o->>'rn', o->>'no', new.id), lbl || tail, 0, new.by_user);
+    return null;
+  end if;
   if new.kind = 'sale' and tg_op = 'INSERT' then
     cur := case when new.data->>'oc' = 'SLSH' then 'SLSH' else 'USD' end;
     insert into notify_events(shop_id, kind, ref, txt, usd, by_user)
     values (new.shop_id, 'sale', new.data->>'rn',
       'Iib caddaan ' || coalesce(new.data->>'rn', '') || ': ' || coalesce(new.data->>'n', '') || ' × ' || coalesce(new.data->>'q', '') || ' = ' ||
       dd_money(case when cur = 'SLSH' then (new.data->>'oa')::numeric else (new.data->>'a')::numeric end, cur) ||
-      coalesce(' · ' || nullif(new.data->>'m', ''), '') || case when who <> '' then ' · ' || who else '' end,
+      coalesce(' · ' || nullif(new.data->>'m', ''), '') || tail,
       coalesce((new.data->>'a')::numeric, 0), new.by_user);
-  elsif new.kind = 'debt' and new.data->>'type' = 'c' then
+  elsif new.kind = 'debt' then
     cur := case when new.data->>'cur' = 'SLSH' then 'SLSH' else 'USD' end; nm := coalesce(new.data->>'name', '');
-    for p in select x from jsonb_array_elements(coalesce(new.data->'pays', '[]'::jsonb)) x
-             where coalesce((x->>'a')::numeric, 0) > 0
-               and (tg_op = 'INSERT' or not exists (select 1 from jsonb_array_elements(coalesce(old.data->'pays', '[]'::jsonb)) o where o->>'i' = x->>'i'))
-    loop
+    if new.data->>'type' = 'c' then
+      for p in select x from jsonb_array_elements(coalesce(new.data->'pays', '[]'::jsonb)) x
+               where coalesce((x->>'a')::numeric, 0) > 0
+                 and (tg_op = 'INSERT' or not exists (select 1 from jsonb_array_elements(coalesce(old.data->'pays', '[]'::jsonb)) o2 where o2->>'i' = x->>'i'))
+      loop
+        insert into notify_events(shop_id, kind, ref, txt, usd, by_user)
+        values (new.shop_id, 'pay', new.data->>'no',
+          'Lacag deyn ah: ' || nm || ' (' || coalesce(new.data->>'no', '') || ') ' || dd_money((p->>'a')::numeric, cur) ||
+          coalesce(' · ' || nullif(p->>'m', ''), '') || tail,
+          case when cur = 'SLSH' then 0 else coalesce((p->>'a')::numeric, 0) end, new.by_user);
+      end loop;
+    end if;
+    -- a voucher's goods, amount or name were changed by staff
+    if tg_op = 'UPDATE' and not old.deleted and (old.data->'items' is distinct from new.data->'items'
+         or old.data->>'amount' is distinct from new.data->>'amount' or old.data->>'name' is distinct from new.data->>'name') then
       insert into notify_events(shop_id, kind, ref, txt, usd, by_user)
-      values (new.shop_id, 'pay', new.data->>'no',
-        'Lacag deyn ah: ' || nm || ' (' || coalesce(new.data->>'no', '') || ') ' || dd_money((p->>'a')::numeric, cur) ||
-        coalesce(' · ' || nullif(p->>'m', ''), '') || case when who <> '' then ' · ' || who else '' end,
-        case when cur = 'SLSH' then 0 else coalesce((p->>'a')::numeric, 0) end, new.by_user);
-    end loop;
+      values (new.shop_id, 'edit', new.data->>'no',
+        'Wax laga beddelay: ' || coalesce(new.data->>'no', '') || ' ' || nm ||
+        case when old.data->>'name' is distinct from new.data->>'name' then ' (magaca hore: ' || coalesce(old.data->>'name', '') || ')' else '' end ||
+        ' · ' || dd_money((old.data->>'amount')::numeric, case when old.data->>'cur' = 'SLSH' then 'SLSH' else 'USD' end) || ' → ' || dd_money((new.data->>'amount')::numeric, cur) || tail,
+        0, new.by_user);
+    end if;
   end if;
   return null;
 exception when others then return null;      -- an alert must never block saving data
@@ -932,6 +963,38 @@ language sql stable security definer set search_path = public as $$
 $$;
 grant execute on function public.get_notify_email(uuid) to authenticated;
 
+-- owner: what staff (or anyone) deleted in the last 90 days, and put it back
+create or replace function public.owner_trash(p_shop uuid)
+returns table(hid bigint, kind text, id text, data jsonb, changed_at timestamptz, by_name text)
+language plpgsql security definer set search_path = public as $$
+begin
+  if my_role(p_shop) is distinct from 'owner' then raise exception 'forbidden'; end if;
+  return query
+    select x.hid, x.kind, x.id, x.data, x.changed_at, x.by_name from (
+      select distinct on (h.kind, h.id) h.hid, h.kind, h.id, h.data, h.changed_at,
+             coalesce(nullif(m.name, ''), u.email::text, '') as by_name
+      from records_history h
+      join records r on r.shop_id = h.shop_id and r.kind = h.kind and r.id = h.id and r.deleted
+      left join members m on m.shop_id = h.shop_id and m.user_id = h.by_user
+      left join auth.users u on u.id = h.by_user
+      where h.shop_id = p_shop and h.op = 'delete' and h.kind <> 'cfg' and h.changed_at > now() - interval '90 days'
+      order by h.kind, h.id, h.changed_at desc) x
+    order by x.changed_at desc limit 300;
+end $$;
+create or replace function public.owner_restore(p_hid bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare h records_history; nu bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+begin
+  select * into h from records_history where hid = p_hid;
+  if h.hid is null then raise exception 'not_found'; end if;
+  if my_role(h.shop_id) is distinct from 'owner' then raise exception 'forbidden'; end if;
+  update records set data = h.data, u = greatest(u + 1, nu), deleted = false, seq = nextval('public.records_seq'),
+         by_user = auth.uid(), updated_at = now()
+   where shop_id = h.shop_id and kind = h.kind and id = h.id and deleted;
+end $$;
+grant execute on function public.owner_trash(uuid) to authenticated;
+grant execute on function public.owner_restore(bigint) to authenticated;
+
 -- one email, through whichever service is set up: Gmail (Google Apps Script web app, preferred: no phone, sends from your Gmail) or Brevo
 create or replace function public.dd_mail(p_to text, p_subject text, p_html text) returns boolean
 language plpgsql security definer set search_path = public as $$
@@ -951,7 +1014,7 @@ begin
   execute 'select net.http_post(url := $1, headers := $2, body := $3)' using
     'https://api.brevo.com/v3/smtp/email',
     jsonb_build_object('api-key', k, 'content-type', 'application/json', 'accept', 'application/json'),
-    jsonb_build_object('sender', jsonb_build_object('name', 'DeynDhowr', 'email', frm),
+    jsonb_build_object('sender', jsonb_build_object('name', 'Diwaan', 'email', frm),
       'to', jsonb_build_array(jsonb_build_object('email', p_to)), 'subject', p_subject, 'htmlContent', p_html);
   return true;
 end $$;
@@ -969,15 +1032,15 @@ begin
     limit 90
   loop
     select count(*), coalesce(sum(usd), 0),
-           string_agg('<tr><td style="padding:6px 8px;color:#66786D;white-space:nowrap">' || to_char(e.at at time zone 'Africa/Nairobi', 'DD/MM HH24:MI') ||
+           string_agg('<tr><td style="padding:6px 8px;color:#5F6B7E;white-space:nowrap">' || to_char(e.at at time zone 'Africa/Nairobi', 'DD/MM HH24:MI') ||
                       '</td><td style="padding:6px 8px">' || replace(replace(e.txt, '<', '&lt;'), '>', '&gt;') || '</td></tr>', '' order by e.at)
       into cnt, tot, body
       from notify_events e where e.shop_id = sh.id and not e.seen and not e.mailed;
-    perform dd_mail(sh.email, 'DeynDhowr · ' || sh.name || ': ' || cnt || ' lacag cusub',
-      '<div style="font-family:Arial,sans-serif;max-width:560px"><h2 style="color:#18A352;margin:0 0 4px">' ||
-      replace(replace(sh.name, '<', '&lt;'), '>', '&gt;') || '</h2><p style="color:#66786D;margin:0 0 12px">Lacagaha shaqaaluhu diiwaangeliyeen ee aanad weli arag:</p><table style="border-collapse:collapse;width:100%;font-size:14px">' ||
+    perform dd_mail(sh.email, 'Diwaan · ' || sh.name || ': ' || cnt || ' ogeysiis cusub',
+      '<div style="font-family:Arial,sans-serif;max-width:560px"><h2 style="color:#1E4FD8;margin:0 0 4px">' ||
+      replace(replace(sh.name, '<', '&lt;'), '>', '&gt;') || '</h2><p style="color:#5F6B7E;margin:0 0 12px">Waxa shaqaaluhu sameeyeen ee aanad weli arag:</p><table style="border-collapse:collapse;width:100%;font-size:14px">' ||
       body || '</table>' || case when tot > 0 then '<p style="margin:12px 0 0"><b>Wadarta (doollar): ' || dd_money(tot, 'USD') || '</b></p>' else '' end ||
-      '<p style="margin:16px 0 0"><a href="https://ilaalo-app-so.github.io/deyndhowr/" style="background:#18A352;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">Fur DeynDhowr</a></p>' ||
+      '<p style="margin:16px 0 0"><a href="https://ilaalo-app-so.github.io/deyndhowr/" style="background:#1E4FD8;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">Fur Diwaan</a></p>' ||
       '<p style="color:#99a;font-size:12px;margin-top:16px">Waxaad ka joojin kartaa Habaynta → Ogeysiisyada.</p></div>');
     update notify_events set mailed = true where shop_id = sh.id and not seen and not mailed;
     n := n + 1;
@@ -1019,7 +1082,7 @@ declare em text;
 begin
   if not is_admin() then raise exception 'forbidden'; end if;
   select email into em from auth.users where id = auth.uid();
-  if not dd_mail(em, 'DeynDhowr · tijaabo email', '<p>Email-ka DeynDhowr wuu shaqaynayaa ✓</p>') then raise exception 'no_mail_key'; end if;
+  if not dd_mail(em, 'Diwaan · tijaabo email', '<p>Email-ka Diwaan wuu shaqaynayaa ✓</p>') then raise exception 'no_mail_key'; end if;
 end $$;
 grant execute on function public.admin_mail_settings(text, text, text, text) to authenticated;
 grant execute on function public.admin_mail_status() to authenticated;
