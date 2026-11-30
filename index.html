@@ -4,8 +4,8 @@
 <meta name="theme-color" content="#1E4FD8">
 <title>Diwaan</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="diwaan-192.png">
+<link rel="apple-touch-icon" href="diwaan-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Diwaan">
@@ -356,7 +356,7 @@ debts:[{id:1,no:"DD-0001",name:"Cali Axmed",phone:"252634000111",type:"c",items:
 {id:5,no:"DD-0005",name:"Hodan Cabdi",phone:"252638000555",type:"c",items:[{d:"Caano 1L",q:6,p:1.5}],amount:9,paid:0,at:iso(-35),due:iso(-20),pays:[]}],
 stock:[{id:1,name:"Bariis 25kg",qty:3,price:22,cost:19,min:5,exp:iso(200),bc:"111",sold:3},{id:2,name:"Caano 1L",qty:40,price:1.5,cost:1.1,min:10,exp:iso(5),bc:"222",sold:22},{id:3,name:"Sonkor 1kg",qty:25,price:1.1,cost:0.85,min:8,exp:iso(-3),bc:"333",sold:8}],
 team:[{n:"Mulkiile",r:"owner"}],sales:[{a:6,at:iso(-1),n:"Caano 1L",q:4,sid:2,c:4.4},{a:3.3,at:iso(0),n:"Sonkor 1kg",q:3,sid:3,c:2.55}],exp:[{id:1,a:15,at:iso(-3),n:"Koronto"}],cfg:[{id:"fx",r:8500,at:iso(-1),h:[]}],bills:[{id:1,n:"Kirada dukaanka",ty:"kiro",to:"0634000999",mt:"Zaad",a:150,cur:"USD",ev:"month",nx:iso(2),on:true,h:[]},{id:2,n:"Somaliland Electric",ty:"koronto",to:"0634000888",mt:"Zaad",a:180000,cur:"SLSH",ev:"month",nx:iso(9),on:true,h:[]}],pin:""});
-const APPV="2026.11.13";
+const APPV="2026.11.14";
 /* show / hide on every password field (added automatically to any password input on any screen) */
 (function(){const EYE='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
 EYEX='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 4.2A9.6 9.6 0 0 1 12 4c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg>',
@@ -1198,7 +1198,7 @@ async function loadNtf(force){if(!CLOUD||!CUR||CUR.role!=="owner"||!sb)return;if
 const k="dd3:ntfmax:"+CUR.id,last=+lsj(k,0)||0,fresh=NTF.filter(x=>!x.seen&&+x.id>last);if(NTF.length)lss(k,Math.max(last,...NTF.map(x=>+x.id)));
 if(fresh.length&&last){toast(fresh[0].txt);phoneNtf(fresh.length>1?`${fresh.length} ${t("ntfnew")}`:t("ntf"),fresh.slice(0,3).map(x=>x.txt).join("\n"))}
 const b=$("#nb");if(b){const n=ntfN();b.innerHTML=`<svg viewBox="0 0 24 24">${ic.bell}</svg>${n?`<i class="nbd">${n>9?"9+":n}</i>`:""}`}}catch(e){}}
-function phoneNtf(title,body){try{if(!("Notification" in window)||Notification.permission!=="granted")return;navigator.serviceWorker&&navigator.serviceWorker.ready.then(r=>r.showNotification(title,{body,icon:"icon-192.png",badge:"icon-192.png",tag:"dd-ntf",renotify:true})).catch(()=>{})}catch(e){}}
+function phoneNtf(title,body){try{if(!("Notification" in window)||Notification.permission!=="granted")return;navigator.serviceWorker&&navigator.serviceWorker.ready.then(r=>r.showNotification(title,{body,icon:"diwaan-192.png",badge:"diwaan-192.png",tag:"dd-ntf",renotify:true})).catch(()=>{})}catch(e){}}
 async function ntfS(){openS(shd(t("ntf"))+`<div id="ntl"><div class="mu">${t("loading")}</div></div><button class="btn o w" style="margin-top:12px" onclick="trS()">${sv("trash")} ${t("trash")}</button>`);await loadNtf(true);const L=NTF;$("#ntl").innerHTML=L.length?`<div class="card" style="padding:4px 12px">${L.map((x,j)=>`<div class="row" style="padding:9px 0;border-top:${j?"1px solid var(--ln)":"0"};gap:10px;align-items:flex-start"><span class="av" style="width:34px;height:34px;flex:none;background:${x.kind==="pay"?"var(--gl)":x.kind==="del"?"var(--redl)":"var(--ambl)"};color:${x.kind==="pay"?"var(--gt)":x.kind==="del"?"var(--red)":"var(--amb)"}">${sv({pay:"cash",sale:"receipt",del:"trash",edit:"edit"}[x.kind]||"bell")}</span><span style="flex:1;min-width:0;font-size:14px;${x.seen?"":"font-weight:700"}">${h(x.txt)}<div class="mu" style="font-size:12px;font-weight:400">${fdt(x.at)} ${new Date(x.at).toTimeString().slice(0,5)}</div></span></div>`).join("")}</div>`:`<div class="empty" style="padding:20px"><p>${t("ntfnone")}</p></div>`;
 if(ntfN()){try{await sb.rpc("notify_seen",{p_shop:CUR.id})}catch(e){}NTF.forEach(x=>x.seen=true);const b=$("#nb");if(b)b.innerHTML=`<svg viewBox="0 0 24 24">${ic.bell}</svg>`}}
 let NEM=null;async function ntfCardLoad(){try{const r=await sb.rpc("get_notify_email",{p_shop:CUR.id});NEM=r.error?null:!!r.data}catch(e){NEM=null}const e=$("#nem");if(e&&NEM!=null){e.checked=NEM;e.disabled=false}}
